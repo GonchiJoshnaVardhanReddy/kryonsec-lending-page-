@@ -58,3 +58,13 @@ test('admin sees email status but applicant does not see outbox; deleting applic
  const me=await (await handle(request('/api/portal/me',u),e)).json();assert.equal(me.application.notification,undefined);assert.ok(!JSON.stringify(me).includes('PRIVATE SECRET'));
  e._db.prepare('DELETE FROM portal_applications').run();assert.equal(e._db.prepare('SELECT count(*) n FROM portal_decision_emails').get().n,0);
 });
+
+test('application and feedback receipts send once with minimal personal data',async t=>{
+ const e=environment(),u=await user(e);e.KRYONSEC_RESEND_API_KEY='test-secret';const messages=[];
+ t.mock.method(globalThis,'fetch',async(url,init)=>{messages.push(JSON.parse(init.body));return Response.json({id:'message-'+messages.length});});
+ assert.equal((await handle(request('/api/portal/apply',u,application),e)).status,201);
+ assert.equal(messages.length,1);assert.match(messages[0].subject,/received/);assert.match(messages[0].text,/not approval/);
+ assert.equal((await handle(request('/api/portal/apply',u,application),e)).status,409);assert.equal(messages.length,1);
+ assert.equal((await handle(request('/api/portal/feedback',u,{category:'bug',message:'PRIVATE sensitive report text for testing.',rating:3}),e)).status,201);
+ assert.equal(messages.length,2);assert.match(messages[1].subject,/feedback/);assert.ok(!JSON.stringify(messages[1]).includes('PRIVATE sensitive'));
+});

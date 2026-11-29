@@ -1,3 +1,5 @@
+import {sendNotification,drainEmails} from './notifications.mjs';
+import {budgetUsage} from './email-transport.mjs';
 import {emailConfigured,emailState,sendDecisionEmail} from './decision-emails.mjs';
 import {cardSVG,escapeXML} from '../card-art.js';
 export const POLICY='2026-11-25';
@@ -73,6 +75,12 @@ export async function route(req,env){
   await db.batch([db.prepare('INSERT INTO portal_users VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email,name=excluded.name,profile_url=excluded.profile_url,updated=excluded.updated').bind(id,provider,who.subject,who.email,who.name,who.profile_url,now(),now()),db.prepare('INSERT INTO portal_sessions VALUES(?,?,?)').bind(await hash(token),id,now()+86400),db.prepare('DELETE FROM portal_sessions WHERE token_hash=?').bind(await hash(cookies(req)[COOKIE]||''))]);
   const r=redirect(isAdmin({provider,subject:who.subject})?'/admin':'/dashboard');r.headers.append('Set-Cookie',cookie(COOKIE,token,86400));r.headers.append('Set-Cookie',cookie(FLOW_COOKIE,'',0));return r;
  }
+ if(path==='/api/portal/internal/email-drain'){
+  if(req.method!=='POST')return json({error:'Method not allowed.'},405);
+  const provided=req.headers.get('X-Kryonsec-Cron-Secret')||'';
+  if(!env.KRYONSEC_EMAIL_CRON_SECRET||provided.length>256||await hash(provided)!==await hash(env.KRYONSEC_EMAIL_CRON_SECRET))return json({error:'Unauthorized.'},401);
+  return json(await drainEmails(env));
+ }
  const user=await session(req,env);if(!user)return json({error:'Sign in to continue.'},401);
  if(req.method==='POST'&&(req.headers.get('Origin')!==ORIGIN||req.headers.get('X-CSRF-Token')!==await hash(user.token+':csrf')))return json({error:'Refresh the page before trying again.'},403);
  if(path==='/api/portal/me'&&req.method==='GET'){const a=await db.prepare('SELECT * FROM portal_applications WHERE user_id=?').bind(user.id).first();return json({user:{name:user.name,email:user.email,provider:user.provider,profile_url:user.profile_url},admin:isAdmin(user),csrf:await hash(user.token+':csrf'),application:publicApplication(a),policy_version:POLICY});}
@@ -80,7 +88,7 @@ export async function route(req,env){
   let d;try{d=await body(req);}catch{return json({error:'Invalid feedback.'},400);}
   if(!['bug','idea','experience'].includes(d.category)||typeof d.message!=='string'||d.message.trim().length<20||d.message.length>4000||!Number.isInteger(d.rating)||d.rating<1||d.rating>5)return json({error:'Choose a category and rating, and write 20–4,000 characters.'},400);
   if(await limited(db,'feedback:'+user.id,5))return json({error:'Please wait ten minutes before sending more feedback.'},429);
-  await db.prepare('INSERT INTO portal_feedback VALUES(?,?,?,?,?,?)').bind(random(),user.id,d.category,d.message.trim(),d.rating,now()).run();return json({ok:true},201);
+  const feedbackId=random();await db.prepare('INSERT INTO portal_feedback VALUES(?,?,?,?,?,?)').bind(feedbackId,user.id,d.category,d.message.trim(),d.rating,now()).run();try{await sendNotification(env,'feedback/'+feedbackId);}catch{}return json({ok:true},201);
  }
  if(path==='/api/portal/card'&&req.method==='GET'){
   const card=await db.prepare("SELECT c.number,c.display_name,c.public_id,c.published FROM portal_beta_cards c JOIN portal_applications a ON a.user_id=c.user_id WHERE c.user_id=? AND a.status='approved'").bind(user.id).first();return json({card:card||null});
@@ -99,10 +107,20 @@ export async function route(req,env){
   if(existing){if(existing.status!=='needs_changes')return json({error:'You already have an application. Check your dashboard.'},409);if(data.version!==existing.version)return json({error:'Your application changed. Refresh and try again.'},409);
    const r=await db.prepare("UPDATE portal_applications SET answers=?,status='pending',policy_version=?,accepted=?,updated=?,version=version+1,decision_message='',admin_note='',reviewed_by=NULL,reviewed=NULL WHERE id=? AND version=? AND status='needs_changes' RETURNING id").bind(JSON.stringify(answer),POLICY,now(),now(),existing.id,data.version).first();if(!r)return json({error:'Your application changed. Refresh and try again.'},409);
   }else{try{await db.prepare("INSERT INTO portal_applications(id,user_id,status,answers,policy_version,accepted,submitted,updated) VALUES(?,?,'pending',?,?,?,?,?)").bind(random(),user.id,JSON.stringify(answer),POLICY,now(),now(),now()).run();}catch(e){if(String(e).includes('UNIQUE'))return json({error:'An application already exists.'},409);throw e;}}
+  const applied=await db.prepare('SELECT id,version FROM portal_applications WHERE user_id=?').bind(user.id).first();try{await sendNotification(env,`application/${applied.id}/${applied.version}`);}catch{}
   return json({ok:true},201);
  }
  if(path.startsWith('/api/portal/admin/')){
   if(!isAdmin(user))return json({error:'Administrator access required.'},403);
+  if(path==='/api/portal/admin/emails'&&req.method==='GET'){
+   const rows=await db.prepare("SELECT id,kind,recipient,name,state,attempts,created,error FROM portal_notifications ORDER BY created DESC LIMIT 50").all();return json({emails:rows.results,usage:await budgetUsage(db),configured:emailConfigured(env)});
+  }
+  if(path==='/api/portal/admin/notification/retry'&&req.method==='POST'){
+   let d;try{d=await body(req);}catch{return json({error:'Invalid request.'},400);}
+   if(typeof d.id!=='string'||d.id.length>150)return json({error:'Invalid email.'},400);
+   if(await limited(db,'email-retry:'+user.id,20))return json({error:'Too many retries. Try later.'},429);
+   return json({notification:await sendNotification(env,d.id),email_configured:emailConfigured(env)});
+  }
   if(path==='/api/portal/admin/feedback'&&req.method==='GET'){const page=Math.max(1,Math.min(10000,parseInt(url.searchParams.get('page'))||1));const r=await db.prepare('SELECT f.id,f.category,f.message,f.rating,f.created,u.name,u.email FROM portal_feedback f JOIN portal_users u ON u.id=f.user_id ORDER BY f.created DESC,f.id LIMIT 30 OFFSET ?').bind((page-1)*30).all();return json({feedback:r.results,page});}
   if(path==='/api/portal/admin/applications'&&req.method==='GET'){
    const filter=url.searchParams.get('status')||'all';if(!['all','pending','approved','rejected','needs_changes','revoked'].includes(filter))return json({error:'Invalid status.'},400);const page=Math.max(1,Math.min(10000,parseInt(url.searchParams.get('page'))||1));const where=filter==='all'?'':'WHERE a.status=?';const args=filter==='all'?[]:[filter];

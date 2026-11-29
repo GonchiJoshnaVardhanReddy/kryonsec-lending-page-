@@ -1,3 +1,4 @@
+import {deliverEmail} from './email-transport.mjs';
 import {escapeXML} from '../card-art.js';
 const DASHBOARD='https://kryonsec.in/dashboard';
 const FROM='KryonSec by RahaSec <beta@kryonsec.in>';
@@ -21,7 +22,7 @@ export function decisionEmail(row,cardNumber){
  }else paragraphs.push('This decision is about the current beta cohort, not a judgment of your abilities. You can read the decision in your dashboard or contact hello@rahasec.com if you have questions.');
  paragraphs.push(`Your dashboard: ${DASHBOARD}`,approved?'Thanks for helping us build and improve KryonSec. We look forward to your feedback.':'Thanks again for your interest in KryonSec and for considering being part of our early testing community.', 'Joshna Vardhan Reddy\nFounder, RahaSec\nKryonSec by RahaSec', 'This is an update about your beta application, not a marketing subscription.');
  const text=paragraphs.join('\n\n');
- const html=`<!doctype html><html lang="en"><body style="margin:0;background:#f5f3ee;color:#20221f;font-family:Arial,sans-serif"><main style="max-width:600px;margin:32px auto;background:#fff;padding:32px;border-radius:16px"><p style="font-size:14px;letter-spacing:2px">KRYONSEC <span style="color:#666">BY RAHASEC</span></p><h1 style="font-size:28px">${approved?'Welcome to the beta.':'Your application update.'}</h1>${paragraphs.map(p=>`<p style="font-size:16px;line-height:1.65">${escapeXML(p).replace(/\n/g,'<br>')}</p>`).join('')}<p><a href="${DASHBOARD}" style="display:inline-block;padding:14px 20px;border-radius:8px;background:#20221f;color:white;text-decoration:none">Open your dashboard</a></p></main></body></html>`;
+ const html=`<!doctype html><html lang="en"><body style="margin:0;background:#f5f3ee;color:#20221f;font-family:Arial,sans-serif"><main style="max-width:600px;margin:32px auto;background:#fff;padding:32px;border-radius:16px"><p style="font-size:14px;letter-spacing:2px">KRYONSEC <span style="color:#666">BY RAHASEC</span></p><h1 style="font-size:28px">${approved?'Welcome to the beta.':'Your application update.'}</h1>${approved&&cardNumber?`<div style="padding:24px;border-radius:16px;background:#251b40;color:#fff"><p>THE FIRST 50 · KRYONSEC BY RAHASEC</p><h2 style="font-size:38px;margin:12px 0">#${String(cardNumber).padStart(3,'0')}</h2><p>${escapeXML(name)}</p><p>Professional beta tester · Your edition number</p></div>`:''}${paragraphs.map(p=>`<p style="font-size:16px;line-height:1.65">${escapeXML(p).replace(/\n/g,'<br>')}</p>`).join('')}<p><a href="${DASHBOARD}" style="display:inline-block;padding:14px 20px;border-radius:8px;background:#20221f;color:white;text-decoration:none">Open your dashboard</a></p></main></body></html>`;
  return {from:FROM,to:[row.recipient],reply_to:'hello@rahasec.com',subject,text,html};
 }
 export async function emailState(db,id,version){
@@ -47,9 +48,8 @@ export async function sendDecisionEmail(env,id,version){
  const claimed=await db.prepare("UPDATE portal_decision_emails SET state='sending',attempts=attempts+1,first_attempt=COALESCE(first_attempt,?),updated=?,payload=COALESCE(payload,?),error=NULL WHERE application_id=? AND version=? AND EXISTS(SELECT 1 FROM portal_applications a WHERE a.id=portal_decision_emails.application_id AND a.version=portal_decision_emails.version AND a.status=portal_decision_emails.decision) AND attempts<5 AND (state='pending' OR (state='failed' AND updated<=?) OR (state='sending' AND updated<=?)) RETURNING payload").bind(now(),now(),payload,id,version,now()-30,now()-60).first();
  if(!claimed)return emailState(db,id,version);
  try{
-  const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.KRYONSEC_RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':`beta-decision/${id}/${version}`},body:claimed.payload,signal:AbortSignal.timeout(12000)});
-  if(!response.ok)throw Error('provider');
-  const result=await response.json();if(typeof result.id!=='string'||!result.id)throw Error('provider');
+  const result=await deliverEmail(env,claimed.payload,`beta-decision/${id}/${version}`);
+  if(result.deferred){await db.prepare("UPDATE portal_decision_emails SET state='pending',attempts=attempts-1,first_attempt=?,error=?,updated=? WHERE application_id=? AND version=? AND state='sending'").bind(row.first_attempt,result.error,now(),id,version).run();return emailState(db,id,version);}
   await db.prepare("UPDATE portal_decision_emails SET state='sent',provider_id=?,error=NULL,updated=? WHERE application_id=? AND version=?").bind(result.id,now(),id,version).run();
  }catch{
   // Do not log provider bodies, API credentials, or applicant data.
