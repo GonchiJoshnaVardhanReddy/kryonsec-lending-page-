@@ -2,7 +2,7 @@
 
 Fresh Cloudflare Pages account and application system on https://kryonsec.in.
 The sculptural product homepage is retained. The old membership, CLI login,
-installer, admin-token, feedback, and account APIs are retired (HTTP 410).
+admin-token, feedback, and account APIs are retired (HTTP 410).
 
 ## Routes
 - `/account` — GitHub/Google sign-in
@@ -37,7 +37,7 @@ sessions, CSRF and origin checks, bounded JSON bodies, rate limits, server-side
 validation, escaped DOM rendering, owner-only reviews, optimistic concurrency,
 and transactional audit triggers. No automatic merge by email or OAuth token storage.
 Private review notes never appear in applicant responses.
-Approval does not distribute a binary or grant a target-testing authorization.
+Approved dashboards display install commands. Downloads are public and keyless; approval does not grant target-testing authorization.
 No decision emails are sent; users check the dashboard.
 
 Run `node --test tests/*.test.mjs`.
@@ -65,3 +65,8 @@ redirect is `https://kryonsec.in/api/auth/google/callback`. Set
 `KRYONSEC_GOOGLE_CLIENT_ID` and `KRYONSEC_GOOGLE_CLIENT_SECRET` as production
 Cloudflare Pages secrets, then redeploy. No JavaScript origin is required by this
 server-side redirect flow. Keep the secret out of the repository and chat.
+
+## Public install distribution
+`/install` redirects permanently to `/install.sh`. Both scripts are served byte-exact, including the PowerShell UTF-8 BOM. `GET` and `HEAD /api/download?os=linux` (or `windows`) return the 1.3.11 wheel with `X-Kryonsec-Wheel-SHA256`. No account, cookie, or key is required; incoming legacy key headers are ignored and not forwarded or logged.
+
+Keep these files binary-exact using `.gitattributes`. Update the SHA-256 in `server/downloads.mjs` whenever replacing the wheel. The public handlers precede the legacy retirement guard. Other retired endpoints remain retired. Installer system-change and setup prompts are intentional.
