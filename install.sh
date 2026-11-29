@@ -887,8 +887,10 @@ runsc_registered() {
 }
 
 PURPLE_REQUESTED=0
+PURPLE_REQUIRED=0
 if [ "$PROFILE" = "purple" ]; then
     PURPLE_REQUESTED=1
+    PURPLE_REQUIRED=1
 elif [ "$PROFILE" = "auto" ] && [ "$(uname -s)" = "Linux" ]; then
     if confirm_system_change \
         "attempt the optional Purple Team setup (Docker, gVisor, and a release sandbox image)"; then
@@ -1029,13 +1031,28 @@ pull_sandbox_image() {
     fi
     # for-loop, NOT `... | while read`: a pipeline runs the body in a subshell
     # and the `return 0` below would never reach this function
+    local saw_missing=0 saw_other=0 ref pull_err
     for REF in $(sandbox_image_refs); do
-        if dkr pull "$REF"; then
+        if pull_err="$(dkr pull "$REF" 2>&1)"; then
             PULLED_IMAGE_REF="$REF"
             return 0
         fi
-        say "  $REF is not available in the registry"
+        case "$pull_err" in
+            *"manifest unknown"*)
+                # GHCR's answer for a tag that does not exist: the image
+                # for this release was never promoted there
+                saw_missing=1
+                say "  $REF is not published in the registry"
+                ;;
+            *)
+                saw_other=1
+                say "  $REF is not available in the registry"
+                ;;
+        esac
     done
+    if [ "$saw_other" -eq 0 ] && [ "$saw_missing" -eq 1 ]; then
+        return 3
+    fi
     return 1
 }
 
@@ -1052,22 +1069,40 @@ if [ "$PURPLE_REQUESTED" = "1" ] && [ "${PURPLE_DEFERRED:-0}" != "1" ]; then
         IMAGE_REF="$(sandbox_image_refs | head -n 1)"
     fi
     [ -n "$IMAGE_REF" ] || die "no release-matched sandbox image reference is available"
-    if ! dkr image inspect "$IMAGE_REF" >/dev/null 2>&1; then
+    IMAGE_READY=0
+    if dkr image inspect "$IMAGE_REF" >/dev/null 2>&1; then
+        say "sandbox image already present: $IMAGE_REF"
+        IMAGE_READY=1
+    else
         say "fetching the Zone B sandbox image $IMAGE_REF"
         pull_rc=0
         pull_sandbox_image || pull_rc=$?
-        if [ "$pull_rc" -ne 0 ]; then
-            case "$pull_rc" in
-                2) die "sandbox registry authentication failed; check KRYONSEC_REGISTRY_TOKEN and KRYONSEC_REGISTRY_USER" ;;
-                *) die "sandbox image pull failed (registry, DNS, TLS, or network); retry after checking access to GHCR" ;;
-            esac
+        if [ "$pull_rc" -eq 0 ]; then
+            IMAGE_REF="$PULLED_IMAGE_REF"
+            say "sandbox image pulled: $IMAGE_REF"
+            IMAGE_READY=1
+        elif [ "$pull_rc" -eq 2 ]; then
+            die "sandbox registry authentication failed; check KRYONSEC_REGISTRY_TOKEN and KRYONSEC_REGISTRY_USER"
+        elif [ "$pull_rc" -eq 3 ]; then
+            # "manifest unknown": the image for THIS release was never
+            # promoted to the registry (it is published by the two-stage
+            # release process when the release ships). No network problem,
+            # no fallback to a mismatched image — say the real cause.
+            if [ "${PURPLE_REQUIRED:-0}" = "1" ]; then
+                die "the sandbox image for this release is not published yet ($IMAGE_REF is not in the registry). Publish/promote release $INSTALLED_VERSION first (the two-stage release process, RELEASING.md), then re-run; a mismatched image is never used"
+            fi
+            PURPLE_DEFERRED=1
+            say "the sandbox image for this release ($IMAGE_REF) is not published in the registry yet — the image is published when the release is promoted (two-stage release process)"
+            say "Copilot is installed and configured; Purple Team setup is deferred until then"
+            say "re-run this installer after the release image exists and it will finish the Purple part"
+        else
+            die "sandbox image pull failed (registry, DNS, TLS, or network); retry after checking access to GHCR"
         fi
-        IMAGE_REF="$PULLED_IMAGE_REF"
-        say "sandbox image pulled: $IMAGE_REF"
-    else
-        say "sandbox image already present: $IMAGE_REF"
     fi
+fi
 
+if [ "$PURPLE_REQUESTED" = "1" ] && [ "${PURPLE_DEFERRED:-0}" != "1" ] \
+    && [ "${IMAGE_READY:-0}" = "1" ]; then
     IMAGE_DIGEST="$(dkr image inspect "$IMAGE_REF" --format '{{index .RepoDigests 0}}' 2>/dev/null || true)"
     case "$IMAGE_DIGEST" in
         *@sha256:*) ;;

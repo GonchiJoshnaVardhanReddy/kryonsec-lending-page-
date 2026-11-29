@@ -1,5 +1,5 @@
 // Public distribution only. No session lookup and no request credentials forwarded.
-export const WHEEL_SHA256='7f07d2ed7cc728622e024cf4293f4c710ed6db603ce8e4e3cbf62a57c36ab5fa';
+export const WHEEL_SHA256='cff700ce81e00f3ae69e9f2d0025e21b2467c0d5fd7c52071866ffe9501349c6';
 export const WHEEL_PATH='/releases/kryonsec-1.3.11-py3-none-any.whl';
 export async function publicDownload(request,assets){
  const path=new URL(request.url).pathname;
