@@ -22,7 +22,7 @@ export async function sendNotification(env,id){
   const result=await deliverEmail(env,claimed.payload,'notification/'+id);
   if(result.deferred){await db.prepare("UPDATE portal_notifications SET state='pending',attempts=attempts-1,first_attempt=?,error=?,updated=? WHERE id=? AND state='sending'").bind(row.first_attempt,result.error,now(),id).run();}
   else await db.prepare("UPDATE portal_notifications SET state='sent',provider_id=?,updated=?,error=NULL WHERE id=?").bind(result.id,now(),id).run();
- }catch{await db.prepare("UPDATE portal_notifications SET state='failed',error='Delivery was not confirmed. A retry is scheduled.',updated=? WHERE id=? AND state='sending'").bind(now(),id).run();}
+ }catch{await db.prepare("UPDATE portal_notifications SET state=CASE WHEN attempts>=5 THEN 'review_required' ELSE 'failed' END,error=CASE WHEN attempts>=5 THEN 'Five attempts were not confirmed. Check the provider log before sending again.' ELSE 'Delivery was not confirmed. A retry is scheduled.' END,updated=? WHERE id=? AND state='sending'").bind(now(),id).run();}
  return notificationState(db,id);
 }
 export async function drainEmails(env){

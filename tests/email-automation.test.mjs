@@ -45,3 +45,8 @@ test('failed receipt retries preserve payload and cannot duplicate an accepted m
  assert.equal((await sendNotification(e,row.id)).state,'failed');e._db.prepare('UPDATE portal_notifications SET updated=updated-31').run();
  assert.equal((await sendNotification(e,row.id)).state,'sent');await sendNotification(e,row.id);assert.equal(calls,2);assert.equal(bodies[0],bodies[1]);
 });
+test('five unconfirmed attempts require review instead of promising another retry',async t=>{
+ const e=environment(),u=await user(e);await handle(request('/api/portal/apply',u,application),e);e.KRYONSEC_RESEND_API_KEY='test';const row=e._db.prepare('SELECT * FROM portal_notifications').get();
+ e._db.prepare("UPDATE portal_notifications SET state='failed',attempts=4,first_attempt=?,updated=?").run(now()-100,now()-100);
+ const m=t.mock.method(globalThis,'fetch',async()=>{throw Error('unavailable');});const result=await sendNotification(e,row.id);assert.equal(result.state,'review_required');assert.match(result.error,/Five attempts/);await sendNotification(e,row.id);assert.equal(m.mock.callCount(),1);
+});

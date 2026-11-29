@@ -53,7 +53,7 @@ export async function sendDecisionEmail(env,id,version){
   await db.prepare("UPDATE portal_decision_emails SET state='sent',provider_id=?,error=NULL,updated=? WHERE application_id=? AND version=?").bind(result.id,now(),id,version).run();
  }catch{
   // Do not log provider bodies, API credentials, or applicant data.
-  await db.prepare("UPDATE portal_decision_emails SET state='failed',error='Email was not confirmed by the provider. Check configuration and retry after 30 seconds.',updated=? WHERE application_id=? AND version=? AND state='sending'").bind(now(),id,version).run();
+  await db.prepare("UPDATE portal_decision_emails SET state=CASE WHEN attempts>=5 THEN 'review_required' ELSE 'failed' END,error=CASE WHEN attempts>=5 THEN 'Five attempts were not confirmed. Check the provider log before sending again.' ELSE 'Email was not confirmed by the provider. A retry is scheduled.' END,updated=? WHERE application_id=? AND version=? AND state='sending'").bind(now(),id,version).run();
  }
  return emailState(db,id,version);
 }
