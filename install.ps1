@@ -81,7 +81,7 @@ function Show-Banner {
         Write-Host $line -ForegroundColor Cyan
         Start-Sleep -Milliseconds 60
     }
-    Write-Host "  the rigid security copilot - mode A anywhere, mode B on linux" -ForegroundColor DarkGray
+    Write-Host "  kryonsec by rahasec - mode A anywhere, mode B on linux" -ForegroundColor DarkGray
     Write-Host ""
 }
 

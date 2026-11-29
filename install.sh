@@ -126,7 +126,7 @@ banner() {
         printf '\033[36m%s\033[0m\n' "$line"
         "${TICK[@]}"
     done
-    printf '\033[2m  the rigid security copilot - mode A anywhere, mode B on linux\033[0m\n\n'
+    printf '\033[2m  kryonsec by rahasec - mode A anywhere, mode B on linux\033[0m\n\n'
 }
 
 # A short animated bar after a completed local step (python, venv, PATH).
@@ -214,12 +214,20 @@ apt_install() {
     # Install the named packages only after the caller has obtained consent.
     # A failed update is reported, not hidden; the caller decides whether a
     # package install can safely continue with the existing package lists.
+    #
+    # DEBIAN_FRONTEND=noninteractive: this script runs from `curl | bash`,
+    # so a debconf dialog (docker.io's "destroy all Docker data on purge?"
+    # among others) can block the whole install on a question stdin cannot
+    # answer. Noninteractive takes each question's default silently; the
+    # dpkg options keep old conffiles instead of prompting on upgrades.
     is_apt && have_sudo || return 1
-    if ! maybe_sudo apt-get update -qq; then
+    if ! maybe_sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
         say "WARNING: apt-get update reported errors; package sources need attention"
     fi
     # shellcheck disable=SC2086  # $* is a deliberate word-split package list
-    maybe_sudo apt-get install -y -qq $*
+    maybe_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+        -o Dpkg::Options::=--force-confdef \
+        -o Dpkg::Options::=--force-confold $*
 }
 
 # A configured-but-unfetchable apt source does not only fail itself: apt
@@ -629,6 +637,18 @@ dkr() {
 
 install_docker() {
     say "installing Docker (apt)"
+    # docker.io asks debconf whether PURGING it should also DESTROY all
+    # Docker data (/var/lib/docker images, containers, volumes). An
+    # unattended installer must never enable that, and a `curl | bash`
+    # install cannot answer the dialog at all — it blocks the install.
+    # Preseed the question with the SAFE answer (false = keep the data,
+    # the dialog's own recommendation) before docker.io is installed, so
+    # the question is answered before it is ever asked.
+    if command -v debconf-set-selections >/dev/null 2>&1; then
+        printf 'docker.io docker.io/purge-data boolean false\n' |
+            maybe_sudo env DEBIAN_FRONTEND=noninteractive debconf-set-selections ||
+            say "WARNING: could not preseed the docker.io data question; continuing"
+    fi
     apt_install docker.io || return 1
     # The socket is root-owned on a normal Engine install. Group membership is
     # a separate, visible system change and only applies after re-login.
@@ -776,8 +796,10 @@ install_gvisor() {
         maybe_sudo gpg --dearmor --yes -o /usr/share/keyrings/gvisor-archive-keyring.gpg &&
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" |
             maybe_sudo tee "$gvisor_list" >/dev/null &&
-        maybe_sudo apt-get update -qq &&
-        maybe_sudo apt-get install -y -qq runsc; then
+        maybe_sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+        maybe_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            -o Dpkg::Options::=--force-confdef \
+            -o Dpkg::Options::=--force-confold runsc; then
         : # apt path worked
     else
         say "apt repo unavailable — installing runsc from gVisor's own package"
