@@ -110,12 +110,12 @@ if [ "$COLS" -lt 80 ]; then ANIMATE=0; fi
 if sleep 0.05 2>/dev/null; then TICK=("sleep" "0.05"); else TICK=("sleep" "1"); fi
 
 BANNER=(
-" ██╗  ██╗ ███████╗ ██╗   ██╗  ██████╗  ███╗   ██╗ ███████╗ ███████╗  ██████╗ "
-" ██║ ██╔╝ ██╔════╝ ╚██╗ ██╔╝ ██╔════╝  ████╗  ██║ ██╔════╝ ██╔════╝ ██╔════╝ "
-" █████╔╝  █████╗    ╚████╔╝  ██║  ███╗ ██╔██╗ ██║ █████╗   ███████╗ ██║  ███╗"
-" ██╔═██╗  ██╔══╝     ╚██╔╝   ██║   ██║ ██║╚██╗██║ ██╔══╝   ╚════██║ ██║   ██║"
-" ██║  ██╗ ███████╗    ██║    ╚██████╔╝ ██║ ╚████║ ███████╗ ███████║ ╚██████╔╝"
-" ╚═╝  ╚═╝ ╚══════╝    ╚═╝     ╚═════╝  ╚═╝  ╚═══╝ ╚══════╝ ╚══════╝  ╚═════╝ "
+" ██╗  ██╗ ██████╗  ██╗   ██╗  ██████╗  ███╗   ██╗ ███████╗ ███████╗  ██████╗"
+" ██║ ██╔╝ ██╔══██╗ ╚██╗ ██╔╝ ██╔═══██╗ ████╗  ██║ ██╔════╝ ██╔════╝ ██╔════╝"
+" █████╔╝  ██████╔╝  ╚████╔╝  ██║   ██║ ██╔██╗ ██║ ███████╗ █████╗   ██║     "
+" ██╔═██╗  ██╔══██╗   ╚██╔╝   ██║   ██║ ██║╚██╗██║ ╚════██║ ██╔══╝   ██║     "
+" ██║  ██╗ ██║  ██║    ██║    ╚██████╔╝ ██║ ╚████║ ███████║ ███████╗ ╚██████╗"
+" ╚═╝  ╚═╝ ╚═╝  ╚═╝    ╚═╝     ╚═════╝  ╚═╝  ╚═══╝ ╚══════╝ ╚══════╝  ╚═════╝"
 )
 
 banner() {
@@ -306,11 +306,38 @@ for candidate in python3.13 python3.12 python3.11 python3; do
 done
 [ -n "$PY" ] || die "Python 3.11+ not found. Install it first: https://www.python.org/downloads/"
 say "using $($PY --version)"
-if "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)' 2>/dev/null; then
+warn_python314() {
+    # 3.14 is new enough that parts of the dependency tree can still lack
+    # prebuilt wheels, so pip may compile from source. The suggestion used
+    # to name python3.12 unconditionally — on Kali rolling (whose python3
+    # IS 3.14, with no versioned 3.12 packages) that command fails with
+    # "Unable to locate package", so only a package apt can actually see
+    # is suggested, and distros with none get an honest note instead.
     say "WARNING: Python 3.14 is very new. If the install below sits still for"
     say "         many minutes, pip is compiling a dependency from source."
-    say "         Install 3.12 and re-run for a much faster install:"
-    say "           sudo apt-get install -y python3.12 python3.12-venv"
+    if ! is_apt; then
+        say "         Install any Python 3.11-3.13 and re-run for a much faster install."
+        return 0
+    fi
+    local suggest=""
+    local old
+    for old in python3.13 python3.12 python3.11; do
+        if apt-cache show "$old" >/dev/null 2>&1 &&
+            apt-cache show "$old-venv" >/dev/null 2>&1; then
+            suggest="$old"
+            break
+        fi
+    done
+    if [ -n "$suggest" ]; then
+        say "         Install $suggest and re-run for a much faster install:"
+        say "           sudo apt-get install -y $suggest $suggest-venv"
+    else
+        say "         This distro packages no older Python (Kali rolling, for example) —"
+        say "         the install still works on 3.14; the first run may just be slower."
+    fi
+}
+if "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)' 2>/dev/null; then
+    warn_python314
 fi
 
 # ---- 2. venv ---------------------------------------------------------------
@@ -656,6 +683,10 @@ install_docker() {
         if ! id -nG 2>/dev/null | grep -qw docker; then
             if confirm_system_change "add $(id -un) to the docker group (log out and back in afterward)"; then
                 maybe_sudo usermod -aG docker "$(id -un)" || return 1
+                # getgroups(2) in THIS shell still excludes docker until
+                # re-login; the daemon-reachability check below uses this
+                # flag to defer the runtime setup instead of failing.
+                DOCKER_GROUP_ADDED_THIS_SESSION=1
                 say "added $(id -un) to the docker group — log out and back in for it to apply"
             else
                 say "Docker installed, but this user still needs Docker socket permission"
@@ -880,11 +911,12 @@ if [ "$PURPLE_REQUESTED" = "1" ]; then
             die "Docker CLI is missing. Install Docker Engine in this Linux environment, then re-run; Docker Desktop is not silently substituted"
         fi
     fi
+fi
 
-    if ! dkr info >/dev/null 2>&1; then
-        die "Docker CLI is installed but the selected daemon is not reachable by this user; check the Docker context, DOCKER_HOST, service state, and socket permissions, then re-run"
-    fi
-
+verify_purple_runtime() {
+    # Called only when the daemon is reachable in THIS session. The context
+    # checks, the gVisor install and the runsc registration are fatal on
+    # failure (fail closed) — a half-registered runtime must never pass.
     DOCKER_CONTEXT_NAME="$(dkr context show 2>/dev/null || true)"
     DOCKER_CONTEXTS="$(dkr context ls --format '{{.Name}}' 2>/dev/null || true)"
     if [ -n "${DOCKER_HOST:-}" ]; then
@@ -916,6 +948,40 @@ if [ "$PURPLE_REQUESTED" = "1" ]; then
     fi
     runsc_registered || die "gVisor installation did not register runsc with the selected Docker daemon; no runc fallback is allowed"
     say "gVisor (runsc) is registered with the selected Docker daemon"
+}
+
+# PURPLE_DEFERRED: set by purple_daemon_gate when the docker group was
+# granted THIS session. The daemon is then unreachable from the running
+# shell through no fault of the install (group membership applies at the
+# next login), so the remaining Purple runtime steps defer to a
+# re-login + re-run instead of dying.
+PURPLE_DEFERRED=0
+
+purple_daemon_gate() {
+    # The single decision point for the Purple runtime in THIS session:
+    # - daemon reachable -> verify it (context, gVisor, runsc); failures die
+    # - daemon unreachable BUT the docker group was granted THIS session ->
+    #   defer (return 1): the membership applies at the next login, the
+    #   install itself is complete
+    # - daemon unreachable for any other reason -> die with the diagnosis
+    if dkr info >/dev/null 2>&1; then
+        verify_purple_runtime
+        return 0
+    fi
+    if [ "${DOCKER_GROUP_ADDED_THIS_SESSION:-0}" = "1" ]; then
+        PURPLE_DEFERRED=1
+        say "Docker is installed and the service is running, but THIS shell predates the docker group membership, so the daemon is not reachable from it yet."
+        say "Nothing is broken — the Purple runtime setup (gVisor + sandbox image) is deferred. Two steps:"
+        say "  1. log out and back in (or run:  newgrp docker)"
+        say "  2. re-run this installer — it skips everything already done and finishes the rest"
+        say "  then verify with:  kryonsec doctor --deep --strict"
+        return 1
+    fi
+    die "Docker CLI is installed but the selected daemon is not reachable by this user; check the Docker context, DOCKER_HOST, service state, and socket permissions, then re-run"
+}
+
+if [ "$PURPLE_REQUESTED" = "1" ]; then
+    purple_daemon_gate || true
 fi
 
 # Registry image published by .github/workflows/release-promote.yml (Stage B
@@ -973,7 +1039,11 @@ pull_sandbox_image() {
     return 1
 }
 
-if [ "$PURPLE_REQUESTED" = "1" ]; then
+if [ "$PURPLE_REQUESTED" = "1" ] && [ "${PURPLE_DEFERRED:-0}" = "1" ]; then
+    say "sandbox image pull deferred with the Purple runtime — it happens on the re-run after you log back in"
+fi
+
+if [ "$PURPLE_REQUESTED" = "1" ] && [ "${PURPLE_DEFERRED:-0}" != "1" ]; then
     if [ -n "${KRYONSEC_SKIP_SANDBOX:-}" ]; then
         die "KRYONSEC_SKIP_SANDBOX was set, but the selected profile requires Purple Team. Run a Copilot install or remove the skip flag"
     fi
@@ -1084,13 +1154,16 @@ fi
 # actual selected daemon, registered runtime, digest-pinned image, and deep
 # lifecycle smoke test all pass.  No runc fallback is treated as equivalent.
 DOCTOR_ARGS=(doctor)
-if [ "$PURPLE_REQUESTED" = "1" ]; then
+if [ "$PURPLE_REQUESTED" = "1" ] && [ "${PURPLE_DEFERRED:-0}" != "1" ]; then
+    # deferred: the runtime is not registered in this session yet, so a
+    # strict run could only fail on the thing we already told the user
+    # about — the plain doctor still shows the real state.
     DOCTOR_ARGS+=(--deep --strict)
 fi
 DOCTOR_RC=0
 "$VENV/bin/kryonsec" "${DOCTOR_ARGS[@]}" || DOCTOR_RC=$?
 
-if [ "$PURPLE_REQUESTED" = "1" ] && [ "$DOCTOR_RC" -ne 0 ]; then
+if [ "$PURPLE_REQUESTED" = "1" ] && [ "${PURPLE_DEFERRED:-0}" != "1" ] && [ "$DOCTOR_RC" -ne 0 ]; then
     die "installation did not complete the requested Purple Team profile. Copilot may be installed, but Purple Team is not ready; fix the FAIL/WARNING/SKIPPED rows above and re-run"
 fi
 if [ "$SETUP_RC" -ne 0 ] || [ ! -f "$KRYONSEC_HOME/config.toml" ] || \
