@@ -38,7 +38,7 @@ validation, escaped DOM rendering, owner-only reviews, optimistic concurrency,
 and transactional audit triggers. No automatic merge by email or OAuth token storage.
 Private review notes never appear in applicant responses.
 Approved dashboards display install commands. Downloads are public and keyless; approval does not grant target-testing authorization.
-No decision emails are sent; users check the dashboard.
+Approval/rejection decisions create a durable email record and attempt delivery when the sender is configured. The review desk shows provider acceptance or a retry action; applicants can always check their dashboard.
 
 Run `node --test tests/*.test.mjs`.
 
@@ -70,3 +70,12 @@ server-side redirect flow. Keep the secret out of the repository and chat.
 `/install` redirects permanently to `/install.sh`. Both scripts are served byte-exact, including the PowerShell UTF-8 BOM. `GET` and `HEAD /api/download?os=linux` (or `windows`) return the 1.3.11 wheel with `X-Kryonsec-Wheel-SHA256`. No account, cookie, or key is required; incoming legacy key headers are ignored and not forwarded or logged.
 
 Keep these files binary-exact using `.gitattributes`. Update the SHA-256 in `server/downloads.mjs` whenever replacing the wheel. The public handlers precede the legacy retirement guard. Other retired endpoints remain retired. Installer system-change and setup prompts are intentional.
+
+## Decision email setup
+Apply `migrations/0005_decision_emails.sql` before deploying. No existing decisions are backfilled or emailed. Future approvals/rejections atomically create an email record; unrelated transitions do not send.
+
+The Pages integration uses Resend HTTPS (no new package) because Pages has no native send_email binding. Verify `kryonsec.in` with Resend and configure `KRYONSEC_RESEND_API_KEY` as a **production encrypted secret**, restricted to sending on this domain. Redeploy after configuring. Sender: `KryonSec by RahaSec <beta@kryonsec.in>`; reply-to: `hello@rahasec.com`. Until configured, records remain queued and the admin sees a setup banner. No paid plan is enabled by this code.
+
+After activation, use a controlled test application to verify receipt. Admin decisions automatically attempt sending once; failed/queued emails have a founder-only, CSRF-protected retry button. There is no background retry scheduler. Stored request bodies and provider idempotency keys prevent normal retries from sending duplicates within 24 hours. Uncertain attempts older than 23 hours require provider-log review rather than automatic replay. Retries are limited to five; accepted messages cannot be resent. Provider acceptance is not proof of inbox delivery; inspect the provider dashboard for bounces. Older unsent decisions are cancelled when application status changes. No historical bulk-send is performed.
+
+Emails contain the applicant's name and public decision message, never internal notes. First 50 edition numbers are included only when actually allocated, and public card sharing remains opt-in. Domain DNS verification must preserve existing MX and SPF records. Installer and wheel files are unrelated to this feature.

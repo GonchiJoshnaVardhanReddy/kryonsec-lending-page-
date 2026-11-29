@@ -1,3 +1,4 @@
+import {emailConfigured,emailState,sendDecisionEmail} from './decision-emails.mjs';
 import {cardSVG,escapeXML} from '../card-art.js';
 export const POLICY='2026-11-25';
 export const OWNER_GITHUB_ID='170815623';
@@ -107,7 +108,13 @@ export async function route(req,env){
    const filter=url.searchParams.get('status')||'all';if(!['all','pending','approved','rejected','needs_changes','revoked'].includes(filter))return json({error:'Invalid status.'},400);const page=Math.max(1,Math.min(10000,parseInt(url.searchParams.get('page'))||1));const where=filter==='all'?'':'WHERE a.status=?';const args=filter==='all'?[]:[filter];
    const result=await db.prepare(`SELECT a.*,u.email,u.provider FROM portal_applications a JOIN portal_users u ON u.id=a.user_id ${where} ORDER BY a.submitted DESC,a.id LIMIT 30 OFFSET ?`).bind(...args,(page-1)*30).all();
    const counts=await db.prepare('SELECT status,count(*) AS count FROM portal_applications GROUP BY status').all();
-   return json({applications:result.results.map(a=>({...publicApplication(a),email:a.email,provider:a.provider,admin_note:a.admin_note,reviewed:a.reviewed})),counts:counts.results,page});
+   return json({applications:await Promise.all(result.results.map(async a=>({...publicApplication(a),email:a.email,provider:a.provider,admin_note:a.admin_note,reviewed:a.reviewed,notification:await emailState(db,a.id,a.version)}))),email_configured:emailConfigured(env),counts:counts.results,page});
+  }
+  if(path==='/api/portal/admin/email/retry'&&req.method==='POST'){
+   let d;try{d=await body(req);}catch{return json({error:'Invalid request.'},400);}
+   if(typeof d.id!=='string'||!/^[a-f0-9]{64}$/.test(d.id)||!Number.isSafeInteger(d.version))return json({error:'Invalid application.'},400);
+   if(await limited(db,'email-retry:'+user.id,20))return json({error:'Too many retries. Try again in ten minutes.'},429);
+   return json({notification:await sendDecisionEmail(env,d.id,d.version),email_configured:emailConfigured(env)});
   }
   if(path==='/api/portal/admin/decision'&&req.method==='POST'){
    let d;try{d=await body(req);}catch{return json({error:'Invalid request.'},400);}
@@ -115,7 +122,7 @@ export async function route(req,env){
    if(['rejected','needs_changes','revoked'].includes(d.status)&&d.message.trim().length<10)return json({error:'Please explain this decision to the applicant (at least 10 characters).'},400);
    const old=await db.prepare('SELECT status FROM portal_applications WHERE id=?').bind(d.id).first();if(!old)return json({error:'Application not found.'},404);
    const allowed={pending:['approved','rejected','needs_changes'],approved:['revoked'],needs_changes:['approved','rejected'],rejected:['needs_changes','approved'],revoked:['approved','rejected']};if(!allowed[old.status].includes(d.status))return json({error:'This transition is not available.'},409);
-   const changed=await db.prepare('UPDATE portal_applications SET status=?,decision_message=?,admin_note=?,reviewed_by=?,reviewed=?,updated=?,version=version+1 WHERE id=? AND version=? AND status=? RETURNING id').bind(d.status,d.message.trim(),d.note.trim(),user.id,now(),now(),d.id,d.version,old.status).first();if(!changed)return json({error:'Another review changed this application. Refresh the list.'},409);return json({ok:true});
+   const changed=await db.prepare('UPDATE portal_applications SET status=?,decision_message=?,admin_note=?,reviewed_by=?,reviewed=?,updated=?,version=version+1 WHERE id=? AND version=? AND status=? RETURNING id').bind(d.status,d.message.trim(),d.note.trim(),user.id,now(),now(),d.id,d.version,old.status).first();if(!changed)return json({error:'Another review changed this application. Refresh the list.'},409);let notification;try{notification=await sendDecisionEmail(env,d.id,d.version+1);}catch{notification={state:'pending',error:'Decision saved; email is queued. Retry from the review desk.'};}return json({ok:true,notification,email_configured:emailConfigured(env)});
   }
   if(path==='/api/portal/admin/audit'&&req.method==='GET'){const id=url.searchParams.get('id')||'';const r=await db.prepare('SELECT action,from_status,to_status,created FROM portal_audit WHERE application_id=? ORDER BY id DESC LIMIT 50').bind(id).all();return json({events:r.results});}
  }
