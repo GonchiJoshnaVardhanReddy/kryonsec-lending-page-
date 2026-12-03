@@ -1,6 +1,6 @@
 // Public distribution only. No session lookup and no request credentials forwarded.
-export const WHEEL_SHA256='0749844ad4a1ef8777a658f1aff5af97b52eaad5325918d52fab2c2f16837808';
-export const WHEEL_PATH='/releases/kryonsec-1.3.16-py3-none-any.whl';
+export const WHEEL_SHA256='e7a176208a60fde3b1aa9ee97c3c3cf87b2c8ce6ab886288a76bd228fd9f69f8';
+export const WHEEL_PATH='/releases/kryonsec-1.3.17-py3-none-any.whl';
 export async function publicDownload(request,assets){
  const path=new URL(request.url).pathname;
  if(!['/install','/install.sh','/install.ps1','/api/download'].includes(path))return null;
@@ -13,6 +13,6 @@ export async function publicDownload(request,assets){
  // Never decode scripts as text: PowerShell's UTF-8 BOM and CRLF must survive.
  const bytes=await asset.arrayBuffer();
  const headers={'Content-Type':wheel?'application/octet-stream':path.endsWith('.sh')?'text/x-shellscript; charset=utf-8':'text/plain; charset=utf-8','Content-Length':String(bytes.byteLength),'Cache-Control':'public, max-age=0, must-revalidate, no-transform','X-Content-Type-Options':'nosniff'};
- if(wheel){headers['X-Kryonsec-Wheel-SHA256']=WHEEL_SHA256;headers['Content-Disposition']='attachment; filename="kryonsec-1.3.16-py3-none-any.whl"';}
+ if(wheel){headers['X-Kryonsec-Wheel-SHA256']=WHEEL_SHA256;headers['Content-Disposition']='attachment; filename="kryonsec-1.3.17-py3-none-any.whl"';}
  return new Response(request.method==='HEAD'?null:bytes,{status:200,headers});
 }
