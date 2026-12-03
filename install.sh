@@ -109,21 +109,25 @@ COLS="$(tput cols 2>/dev/null || echo 80)"
 if [ "$COLS" -lt 80 ]; then ANIMATE=0; fi
 if sleep 0.05 2>/dev/null; then TICK=("sleep" "0.05"); else TICK=("sleep" "1"); fi
 
-# Block letters spell K R Y O N S E C (keep this order in release copies).
+# The wordmark is the SAME art the app renders (src/kryonsec/ui/brand.py,
+# LARGE_UNICODE).  It used to be a hand-drawn copy here and had drifted: an E
+# stood where the R belongs and the S/E were swapped.  Do not redraw it —
+# tests/test_install_sh.py fails unless these six lines match brand.py.
 BANNER=(
-" ██╗  ██╗ ██████╗  ██╗   ██╗  ██████╗  ███╗   ██╗ ███████╗ ███████╗  ██████╗"
-" ██║ ██╔╝ ██╔══██╗ ╚██╗ ██╔╝ ██╔═══██╗ ████╗  ██║ ██╔════╝ ██╔════╝ ██╔════╝"
-" █████╔╝  ██████╔╝  ╚████╔╝  ██║   ██║ ██╔██╗ ██║ ███████╗ █████╗   ██║     "
-" ██╔═██╗  ██╔══██╗   ╚██╔╝   ██║   ██║ ██║╚██╗██║ ╚════██║ ██╔══╝   ██║     "
-" ██║  ██╗ ██║  ██║    ██║    ╚██████╔╝ ██║ ╚████║ ███████║ ███████╗ ╚██████╗"
-" ╚═╝  ╚═╝ ╚═╝  ╚═╝    ╚═╝     ╚═════╝  ╚═╝  ╚═══╝ ╚══════╝ ╚══════╝  ╚═════╝"
+"██╗  ██╗ ██████╗ ██╗   ██╗ ██████╗ ███╗   ██╗ ███████╗ ███████╗ ██████╗"
+"██║ ██╔╝ ██╔══██╗╚██╗ ██╔╝██╔═══██╗████╗  ██║ ██╔════╝ ██╔════╝██╔════╝"
+"█████╔╝  ██████╔╝ ╚████╔╝ ██║   ██║██╔██╗ ██║ ███████╗ █████╗  ██║     "
+"██╔═██╗  ██╔══██╗  ╚██╔╝  ██║   ██║██║╚██╗██║ ╚════██║ ██╔══╝  ██║     "
+"██║  ██╗ ██║  ██║   ██║   ╚██████╔╝██║ ╚████║ ███████║ ███████╗╚██████╗"
+"╚═╝  ╚═╝ ╚═╝  ╚═╝   ╚═╝    ╚═════╝ ╚═╝  ╚═══╝ ╚══════╝ ╚══════╝ ╚═════╝"
 )
+
 banner() {
     [ "$ANIMATE" = "1" ] || return 0
     echo
     local line
     for line in "${BANNER[@]}"; do
-        printf '\033[95m%s\033[0m\n' "$line"
+        printf '\033[36m%s\033[0m\n' "$line"
         "${TICK[@]}"
     done
     printf '\033[2m  kryonsec by rahasec - mode A anywhere, mode B on linux\033[0m\n\n'
