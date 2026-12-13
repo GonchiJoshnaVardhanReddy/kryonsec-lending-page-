@@ -514,6 +514,32 @@ if (-not (Get-Command uvx -ErrorAction SilentlyContinue) -and
     }
 }
 
+# ---- 3b. WireFox MCP (optional, Python 3.12+ Mode B integrations) -----------
+if (-not $DryRun -and $env:KRYONSEC_SKIP_WIREFOX -ne "1" -and $env:PIP_NO_INDEX -ne "1") {
+    $wfSource = if ($env:KRYONSEC_WIREFOX_WHEEL) {
+        $env:KRYONSEC_WIREFOX_WHEEL
+    } elseif ($env:KRYONSEC_WIREFOX_GIT) {
+        $env:KRYONSEC_WIREFOX_GIT
+    } else {
+        "git+https://github.com/GonchiJoshnaVardhanReddy/wirefox-mcp.git"
+    }
+    $py312Ok = $false
+    try {
+        $verOut = & $VenvPython -c "import sys; print(int(sys.version_info >= (3, 12)))" 2>$null
+        if ($verOut -eq "1") { $py312Ok = $true }
+    } catch {}
+    if ($py312Ok -and ($env:KRYONSEC_WIREFOX_WHEEL -or (Get-Command git -ErrorAction SilentlyContinue))) {
+        & $Pip install --quiet $wfSource 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Say "installed wirefox-mcp (Mode B MCP integration)"
+        } else {
+            Say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable)"
+        }
+    } elseif (-not $py312Ok) {
+        Say "note: wirefox-mcp requires Python 3.12+ (skipped in this venv; external/HTTP wirefox still supported)"
+    }
+}
+
 # ---- 4. PATH (user scope, idempotent) ----------------------------------------
 $Bin = Join-Path $Venv "Scripts"
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -550,6 +576,11 @@ if ($setupRc -ne 0 -or -not (Test-Path (Join-Path $Home1 "config.toml")) -or $do
 }
 
 Step-Bar
+if (-not $DryRun) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Home1 "skills") | Out-Null
+}
 $finalVersion = & $VenvPython -c "import importlib.metadata as m; print(m.version('kryonsec'))" 2>$null
 if ($finalVersion) { Say "installed version: kryonsec $finalVersion" }
+Say "Mode A keys: Shift+Tab toggles Auto/Permission | Ctrl+Tab (or F2 /mode) switches Mode A/B"
+Say "Extensions:  kryonsec skills install <repo|path> | kryonsec mcp add|install|import ..."
 Say "done - open a new terminal and run: kryonsec"

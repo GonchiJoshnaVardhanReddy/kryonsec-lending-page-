@@ -345,7 +345,7 @@ if "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)' 2>/d
 fi
 
 # ---- 2. venv ---------------------------------------------------------------
-mkdir -p "$KRYONSEC_HOME"
+mkdir -p "$KRYONSEC_HOME" "$KRYONSEC_HOME/skills"
 if [ -x "$VENV/bin/python" ]; then
     if ! "$VENV/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
         if [ "$REPAIR" = "1" ] && confirm_system_change \
@@ -621,6 +621,21 @@ if ! command -v uvx >/dev/null 2>&1 && [ ! -x "$VENV/bin/uvx" ]; then
     else
         say "WARNING: could not install uv — the 'fetch' MCP server needs it"
         say "         install it later with: $VENV/bin/pip install uv"
+    fi
+fi
+
+# ---- 3b. WireFox MCP (optional, Python 3.12+ Mode B integrations) ----------
+if [ "${KRYONSEC_SKIP_WIREFOX:-0}" != "1" ] && [ "${PIP_NO_INDEX:-0}" != "1" ]; then
+    WF_SOURCE="${KRYONSEC_WIREFOX_WHEEL:-${KRYONSEC_WIREFOX_GIT:-git+https://github.com/GonchiJoshnaVardhanReddy/wirefox-mcp.git}}"
+    PY312_OK="$("$VENV/bin/python" -c 'import sys; print(int(sys.version_info >= (3, 12)))' 2>/dev/null || echo 0)"
+    if [ "$PY312_OK" = "1" ] && { [ -n "${KRYONSEC_WIREFOX_WHEEL:-}" ] || command -v git >/dev/null 2>&1; }; then
+        if "$VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; then
+            say "installed wirefox-mcp (Mode B MCP integration)"
+        else
+            say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable)"
+        fi
+    elif [ "$PY312_OK" != "1" ]; then
+        say "note: wirefox-mcp requires Python 3.12+ (skipped in this venv)"
     fi
 fi
 
@@ -1144,13 +1159,28 @@ pull_sandbox_image() {
                 --password-stdin >/dev/null 2>&1 || return 2
     fi
     # for-loop, NOT `... | while read`: a pipeline runs the body in a subshell
-    # and the `return 0` below would never reach this function
-    local saw_missing=0 saw_other=0 ref pull_err
+    # and the `return 0` below would never reach this function.
+    # When interactive (ANIMATE=1), tee live Docker layer progress so long
+    # pulls never look hung while still capturing stderr for error checks.
+    local saw_missing=0 saw_other=0 pull_log pull_err pull_ok
+    pull_log="$(mktemp)"
     for REF in $(sandbox_image_refs); do
-        if pull_err="$(dkr pull "$REF" 2>&1)"; then
+        pull_ok=0
+        if [ "${ANIMATE:-0}" = "1" ]; then
+            if dkr pull "$REF" 2>&1 | tee "$pull_log"; then
+                pull_ok=1
+            fi
+        else
+            if dkr pull "$REF" >"$pull_log" 2>&1; then
+                pull_ok=1
+            fi
+        fi
+        if [ "$pull_ok" -eq 1 ]; then
+            rm -f "$pull_log"
             PULLED_IMAGE_REF="$REF"
             return 0
         fi
+        pull_err="$(cat "$pull_log" 2>/dev/null || true)"
         case "$pull_err" in
             *"manifest unknown"*)
                 # GHCR's answer for a tag that does not exist: the image
@@ -1164,6 +1194,7 @@ pull_sandbox_image() {
                 ;;
         esac
     done
+    rm -f "$pull_log"
     if [ "$saw_other" -eq 0 ] && [ "$saw_missing" -eq 1 ]; then
         return 3
     fi
@@ -1330,8 +1361,12 @@ FINAL_VERSION="$("$VENV/bin/python" -c \
 
 if command -v kryonsec >/dev/null 2>&1; then
     say "done — run: kryonsec"
+    say "  Mode A keys: Shift+Tab toggles Auto/Permission · Ctrl+Tab (or F2 /mode) switches Mode A/B"
+    say "  Extensions:  kryonsec skills install <repo|path> · kryonsec mcp add|install|import ..."
 else
     say "done — but the 'kryonsec' command is not active in THIS terminal yet."
     say "  run this now:  source $SHELL_RC"
     say "  (or open a new terminal — it works there automatically)"
+    say "  Mode A keys: Shift+Tab toggles Auto/Permission · Ctrl+Tab (or F2 /mode) switches Mode A/B"
+    say "  Extensions:  kryonsec skills install <repo|path> · kryonsec mcp add|install|import ..."
 fi
