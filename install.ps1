@@ -583,4 +583,5 @@ $finalVersion = & $VenvPython -c "import importlib.metadata as m; print(m.versio
 if ($finalVersion) { Say "installed version: kryonsec $finalVersion" }
 Say "Mode A keys: Shift+Tab toggles Auto/Permission | Ctrl+Tab (or F2 /mode) switches Mode A/B"
 Say "Extensions:  kryonsec skills install <repo|path> | kryonsec mcp add|install|import ..."
+Say "Second brain: kryonsec obsidian status | inside TUI: /obsidian, /project, /resume"
 Say "done - open a new terminal and run: kryonsec"

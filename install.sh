@@ -1363,10 +1363,12 @@ if command -v kryonsec >/dev/null 2>&1; then
     say "done — run: kryonsec"
     say "  Mode A keys: Shift+Tab toggles Auto/Permission · Ctrl+Tab (or F2 /mode) switches Mode A/B"
     say "  Extensions:  kryonsec skills install <repo|path> · kryonsec mcp add|install|import ..."
+    say "  Second brain: kryonsec obsidian status · inside TUI: /obsidian, /project, /resume"
 else
     say "done — but the 'kryonsec' command is not active in THIS terminal yet."
     say "  run this now:  source $SHELL_RC"
     say "  (or open a new terminal — it works there automatically)"
     say "  Mode A keys: Shift+Tab toggles Auto/Permission · Ctrl+Tab (or F2 /mode) switches Mode A/B"
     say "  Extensions:  kryonsec skills install <repo|path> · kryonsec mcp add|install|import ..."
+    say "  Second brain: kryonsec obsidian status · inside TUI: /obsidian, /project, /resume"
 fi
