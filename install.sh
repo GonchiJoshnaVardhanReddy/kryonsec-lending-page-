@@ -627,15 +627,29 @@ fi
 # ---- 3b. WireFox MCP (optional, Python 3.12+ Mode B integrations) ----------
 if [ "${KRYONSEC_SKIP_WIREFOX:-0}" != "1" ] && [ "${PIP_NO_INDEX:-0}" != "1" ]; then
     WF_SOURCE="${KRYONSEC_WIREFOX_WHEEL:-${KRYONSEC_WIREFOX_GIT:-git+https://github.com/GonchiJoshnaVardhanReddy/wirefox-mcp.git}}"
-    PY312_OK="$("$VENV/bin/python" -c 'import sys; print(int(sys.version_info >= (3, 12)))' 2>/dev/null || echo 0)"
-    if [ "$PY312_OK" = "1" ] && { [ -n "${KRYONSEC_WIREFOX_WHEEL:-}" ] || command -v git >/dev/null 2>&1; }; then
-        if "$VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; then
-            say "installed wirefox-mcp (Mode B MCP integration)"
+    WF_VENV="$KRYONSEC_HOME/wirefox-venv"
+    WF_PY=""
+    for _cand in "$VENV/bin/python" python3.13 python3.12 python3; do
+        if [ "$_cand" = "$VENV/bin/python" ]; then
+            _bin="$_cand"
         else
-            say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable)"
+            _bin="$(command -v "$_cand" 2>/dev/null || true)"
         fi
-    elif [ "$PY312_OK" != "1" ]; then
-        say "note: wirefox-mcp requires Python 3.12+ (skipped in this venv)"
+        [ -n "$_bin" ] && [ -x "$_bin" ] || continue
+        if "$_bin" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null; then
+            WF_PY="$_bin"
+            break
+        fi
+    done
+    if [ -n "$WF_PY" ] && { [ -n "${KRYONSEC_WIREFOX_WHEEL:-}" ] || command -v git >/dev/null 2>&1; }; then
+        if [ -x "$WF_VENV/bin/wirefox-mcp" ] || { "$WF_PY" -m venv "$WF_VENV" >/dev/null 2>&1 && "$WF_VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; }; then
+            say "installed wirefox-mcp in $WF_VENV (Mode B MCP integration)"
+        else
+            rm -rf "$WF_VENV" >/dev/null 2>&1 || true
+            say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable; use --url or kryonsec mcp install wirefox later)"
+        fi
+    elif [ -z "$WF_PY" ]; then
+        say "note: wirefox-mcp requires Python 3.12+ (skipped; external HTTP WireFox still supported)"
     fi
 fi
 

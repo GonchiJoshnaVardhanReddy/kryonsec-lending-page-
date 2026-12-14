@@ -523,20 +523,35 @@ if (-not $DryRun -and $env:KRYONSEC_SKIP_WIREFOX -ne "1" -and $env:PIP_NO_INDEX 
     } else {
         "git+https://github.com/GonchiJoshnaVardhanReddy/wirefox-mcp.git"
     }
-    $py312Ok = $false
-    try {
-        $verOut = & $VenvPython -c "import sys; print(int(sys.version_info >= (3, 12)))" 2>$null
-        if ($verOut -eq "1") { $py312Ok = $true }
-    } catch {}
-    if ($py312Ok -and ($env:KRYONSEC_WIREFOX_WHEEL -or (Get-Command git -ErrorAction SilentlyContinue))) {
-        & $Pip install --quiet $wfSource 2>$null
-        if ($LASTEXITCODE -eq 0) {
-            Say "installed wirefox-mcp (Mode B MCP integration)"
+    $wfVenv = Join-Path $Home1 "wirefox-venv"
+    $wfBin = Join-Path (Join-Path $wfVenv "Scripts") "wirefox-mcp.exe"
+    $wfPip = Join-Path (Join-Path $wfVenv "Scripts") "pip.exe"
+    $wfPy = $null
+    foreach ($cand in @($VenvPython, "python3.13", "python3.12", "python3", "python")) {
+        $resolved = if ($cand -eq $VenvPython) { $cand } else { (Get-Command $cand -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1) }
+        if (-not $resolved) { continue }
+        try {
+            $verOut = & $resolved -c "import sys; print(int(sys.version_info >= (3, 12)))" 2>$null
+            if ($verOut -eq "1") { $wfPy = $resolved; break }
+        } catch {}
+    }
+    if ($wfPy -and ($env:KRYONSEC_WIREFOX_WHEEL -or (Get-Command git -ErrorAction SilentlyContinue))) {
+        if (Test-Path $wfBin) {
+            Say "wirefox-mcp already present in $wfVenv (Mode B MCP integration)"
         } else {
-            Say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable)"
+            & $wfPy -m venv $wfVenv 2>$null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $wfPip)) {
+                & $wfPip install --quiet $wfSource 2>$null
+            }
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $wfBin)) {
+                Say "installed wirefox-mcp in $wfVenv (Mode B MCP integration)"
+            } else {
+                Remove-Item -Recurse -Force $wfVenv -ErrorAction SilentlyContinue
+                Say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable)"
+            }
         }
-    } elseif (-not $py312Ok) {
-        Say "note: wirefox-mcp requires Python 3.12+ (skipped in this venv; external/HTTP wirefox still supported)"
+    } elseif (-not $wfPy) {
+        Say "note: wirefox-mcp requires Python 3.12+ (skipped; external HTTP WireFox still supported)"
     }
 }
 
