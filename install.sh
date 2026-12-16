@@ -626,46 +626,50 @@ fi
 
 # ---- 3b. WireFox MCP (Mode B default host integration, Python 3.12+) -------
 if [ "${KRYONSEC_SKIP_WIREFOX:-0}" != "1" ] && [ "${PIP_NO_INDEX:-0}" != "1" ]; then
-    WF_SOURCE="${KRYONSEC_WIREFOX_WHEEL:-${KRYONSEC_WIREFOX_GIT:-git+https://github.com/GonchiJoshnaVardhanReddy/wirefox-mcp.git}}"
+    WF_SOURCE="${KRYONSEC_WIREFOX_WHEEL:-${KRYONSEC_WIREFOX_GIT:-https://github.com/GonchiJoshnaVardhanReddy/wirefox-mcp/archive/refs/heads/main.tar.gz}}"
     WF_VENV="$KRYONSEC_HOME/wirefox-venv"
-    WF_PY=""
-    for _cand in "$VENV/bin/python" python3.15 python3.14 python3.13 python3.12 python3; do
-        if [ "$_cand" = "$VENV/bin/python" ]; then
-            _bin="$_cand"
-        else
-            _bin="$(command -v "$_cand" 2>/dev/null || true)"
-        fi
-        [ -n "$_bin" ] && [ -x "$_bin" ] || continue
-        if "$_bin" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null; then
-            WF_PY="$_bin"
-            break
-        fi
-    done
-    if [ -n "$WF_PY" ] && { [ -n "${KRYONSEC_WIREFOX_WHEEL:-}" ] || command -v git >/dev/null 2>&1; }; then
-        if [ -x "$WF_VENV/bin/wirefox-mcp" ]; then
-            say "wirefox-mcp ready in $WF_VENV (Mode B MCP integration)"
-        else
-            WF_OK=0
-            if "$WF_PY" -m venv "$WF_VENV" >/dev/null 2>&1; then
-                if GIT_TERMINAL_PROMPT=0 "$WF_VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; then
-                    WF_OK=1
-                elif command -v gh >/dev/null 2>&1; then
-                    WF_GH_TOKEN="$(gh auth token 2>/dev/null || true)"
-                    if [ -n "$WF_GH_TOKEN" ] && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:${WF_GH_TOKEN}@github.com/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/" "$WF_VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; then
+    if [ -x "$VENV/bin/wirefox-mcp" ]; then
+        say "wirefox-mcp ready in $VENV (bundled with kryonsec)"
+    else
+        WF_PY=""
+        for _cand in "$VENV/bin/python" python3.15 python3.14 python3.13 python3.12 python3; do
+            if [ "$_cand" = "$VENV/bin/python" ]; then
+                _bin="$_cand"
+            else
+                _bin="$(command -v "$_cand" 2>/dev/null || true)"
+            fi
+            [ -n "$_bin" ] && [ -x "$_bin" ] || continue
+            if "$_bin" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)' 2>/dev/null; then
+                WF_PY="$_bin"
+                break
+            fi
+        done
+        if [ -n "$WF_PY" ]; then
+            if [ -x "$WF_VENV/bin/wirefox-mcp" ]; then
+                say "wirefox-mcp ready in $WF_VENV (Mode B MCP integration)"
+            else
+                WF_OK=0
+                if "$WF_PY" -m venv "$WF_VENV" >/dev/null 2>&1; then
+                    if GIT_TERMINAL_PROMPT=0 "$WF_VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; then
                         WF_OK=1
+                    elif command -v gh >/dev/null 2>&1; then
+                        WF_GH_TOKEN="$(gh auth token 2>/dev/null || true)"
+                        if [ -n "$WF_GH_TOKEN" ] && GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:${WF_GH_TOKEN}@github.com/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/" "$WF_VENV/bin/pip" install --quiet "$WF_SOURCE" >/dev/null 2>&1; then
+                            WF_OK=1
+                        fi
+                        WF_GH_TOKEN=""
                     fi
-                    WF_GH_TOKEN=""
+                fi
+                if [ "$WF_OK" = "1" ] && [ -x "$WF_VENV/bin/wirefox-mcp" ]; then
+                    say "installed wirefox-mcp in $WF_VENV (Mode B MCP integration)"
+                else
+                    rm -rf "$WF_VENV" >/dev/null 2>&1 || true
+                    say "warning: wirefox-mcp install skipped (network/build unavailable; retry with 'kryonsec mcp install wirefox' or --url)"
                 fi
             fi
-            if [ "$WF_OK" = "1" ] && [ -x "$WF_VENV/bin/wirefox-mcp" ]; then
-                say "installed wirefox-mcp in $WF_VENV (Mode B MCP integration)"
-            else
-                rm -rf "$WF_VENV" >/dev/null 2>&1 || true
-                say "warning: wirefox-mcp install skipped (private repo auth/network unavailable; use 'gh auth login', --url, or 'kryonsec mcp install wirefox')"
-            fi
+        else
+            say "note: wirefox-mcp requires Python 3.12+ (skipped; external HTTP WireFox still supported)"
         fi
-    elif [ -z "$WF_PY" ]; then
-        say "note: wirefox-mcp requires Python 3.12+ (skipped; external HTTP WireFox still supported)"
     fi
 fi
 
