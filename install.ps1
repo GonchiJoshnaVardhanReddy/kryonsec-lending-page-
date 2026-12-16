@@ -514,7 +514,7 @@ if (-not (Get-Command uvx -ErrorAction SilentlyContinue) -and
     }
 }
 
-# ---- 3b. WireFox MCP (optional, Python 3.12+ Mode B integrations) -----------
+# ---- 3b. WireFox MCP (Mode B default host integration, Python 3.12+) -------
 if (-not $DryRun -and $env:KRYONSEC_SKIP_WIREFOX -ne "1" -and $env:PIP_NO_INDEX -ne "1") {
     $wfSource = if ($env:KRYONSEC_WIREFOX_WHEEL) {
         $env:KRYONSEC_WIREFOX_WHEEL
@@ -527,7 +527,7 @@ if (-not $DryRun -and $env:KRYONSEC_SKIP_WIREFOX -ne "1" -and $env:PIP_NO_INDEX 
     $wfBin = Join-Path (Join-Path $wfVenv "Scripts") "wirefox-mcp.exe"
     $wfPip = Join-Path (Join-Path $wfVenv "Scripts") "pip.exe"
     $wfPy = $null
-    foreach ($cand in @($VenvPython, "python3.13", "python3.12", "python3", "python")) {
+    foreach ($cand in @($VenvPython, "python3.15", "python3.14", "python3.13", "python3.12", "python3", "python")) {
         $resolved = if ($cand -eq $VenvPython) { $cand } else { (Get-Command $cand -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1) }
         if (-not $resolved) { continue }
         try {
@@ -540,14 +540,37 @@ if (-not $DryRun -and $env:KRYONSEC_SKIP_WIREFOX -ne "1" -and $env:PIP_NO_INDEX 
             Say "wirefox-mcp already present in $wfVenv (Mode B MCP integration)"
         } else {
             & $wfPy -m venv $wfVenv 2>$null
+            $wfOk = $false
             if ($LASTEXITCODE -eq 0 -and (Test-Path $wfPip)) {
+                $prevPrompt = $env:GIT_TERMINAL_PROMPT
+                $env:GIT_TERMINAL_PROMPT = "0"
                 & $wfPip install --quiet $wfSource 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    $wfOk = $true
+                } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
+                    $ghTok = (& gh auth token 2>$null | Out-String).Trim()
+                    if ($ghTok -and $LASTEXITCODE -eq 0) {
+                        $prevCnt = $env:GIT_CONFIG_COUNT
+                        $prevK0 = $env:GIT_CONFIG_KEY_0
+                        $prevV0 = $env:GIT_CONFIG_VALUE_0
+                        $env:GIT_CONFIG_COUNT = "1"
+                        $env:GIT_CONFIG_KEY_0 = "url.https://x-access-token:${ghTok}@github.com/.insteadOf"
+                        $env:GIT_CONFIG_VALUE_0 = "https://github.com/"
+                        & $wfPip install --quiet $wfSource 2>$null
+                        if ($LASTEXITCODE -eq 0) { $wfOk = $true }
+                        $env:GIT_CONFIG_COUNT = $prevCnt
+                        $env:GIT_CONFIG_KEY_0 = $prevK0
+                        $env:GIT_CONFIG_VALUE_0 = $prevV0
+                        $ghTok = $null
+                    }
+                }
+                $env:GIT_TERMINAL_PROMPT = $prevPrompt
             }
-            if ($LASTEXITCODE -eq 0 -and (Test-Path $wfBin)) {
+            if ($wfOk -and (Test-Path $wfBin)) {
                 Say "installed wirefox-mcp in $wfVenv (Mode B MCP integration)"
             } else {
                 Remove-Item -Recurse -Force $wfVenv -ErrorAction SilentlyContinue
-                Say "warning: optional wirefox-mcp install skipped (private repo auth/network unavailable)"
+                Say "warning: wirefox-mcp install skipped (private repo auth/network unavailable; run gh auth login or kryonsec mcp install wirefox)"
             }
         }
     } elseif (-not $wfPy) {
