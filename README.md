@@ -67,7 +67,7 @@ Cloudflare Pages secrets, then redeploy. No JavaScript origin is required by thi
 server-side redirect flow. Keep the secret out of the repository and chat.
 
 ## Public install distribution
-`/install` redirects permanently to `/install.sh`. Both scripts are served byte-exact, including the PowerShell UTF-8 BOM. `GET` and `HEAD /api/download?os=linux` (or `windows`) return the 1.3.11 wheel with `X-Kryonsec-Wheel-SHA256`. No account, cookie, or key is required; incoming legacy key headers are ignored and not forwarded or logged.
+`/install` redirects permanently to `/install.sh`. Both scripts are served byte-exact, including the PowerShell UTF-8 BOM. `GET` and `HEAD /api/download?os=linux` (or `windows`) return the 1.3.23 wheel with `X-Kryonsec-Wheel-SHA256`. No account, cookie, or key is required; incoming legacy key headers are ignored and not forwarded or logged.
 
 Keep these files binary-exact using `.gitattributes`. Update the SHA-256 in `server/downloads.mjs` whenever replacing the wheel. The public handlers precede the legacy retirement guard. Other retired endpoints remain retired. Installer system-change and setup prompts are intentional.
 
